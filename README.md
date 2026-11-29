@@ -2,6 +2,8 @@
 
 > Um sistema feito sob medida para uma loja de fardamentos militares que precisava sair do caderno e da planilha, sem perder o jeito simples de trabalhar.
 
+**[Ver a demo online](https://diegogobbisdeveloper.github.io/tfardas-retail-system/)** · abre direto no navegador, sem instalar nada. A demo começa vazia e os dados ficam salvos só no seu navegador.
+
 A T-Fardas vende fardamentos e artigos militares. Como em muita loja pequena, o dia a dia mistura venda no balcão, cliente que paga no carnê, mercadoria chegando e a pergunta de todo fim de mês: *"quanto entrou de verdade?"*
 
 Este sistema nasceu para responder essa pergunta e tirar peso das costas de quem toca a loja. Ele não tenta ser um ERP gigante. A ideia é fazer bem o que a loja realmente usa, com uma tela que qualquer pessoa entende no primeiro dia.
@@ -79,10 +81,10 @@ Alguns cuidados que não aparecem à primeira vista, mas evitam dor de cabeça n
 
 ## Como rodar
 
-Não precisa instalar nada.
+Não precisa instalar nada. Para só testar, use a [demo online](https://diegogobbisdeveloper.github.io/tfardas-retail-system/). Para ter o código no seu computador:
 
 ```bash
-git clone https://github.com/SEU-USUARIO/NOME-DO-REPOSITORIO.git
+git clone https://github.com/DiegoGobbisDeveloper/tfardas-retail-system.git
 ```
 
 Depois é só abrir o arquivo `index.html` no navegador (Chrome, Edge ou Firefox).
@@ -119,7 +121,7 @@ O próximo passo é levar o sistema para a nuvem com o **Firebase**:
 
 ## Sobre
 
-Desenvolvido por **[Diego gobbis](https://github.com/DiegoGobbisDeveloper)** para a **T-Fardas**.
+Desenvolvido por **[Diego Gobbis](https://github.com/DiegoGobbisDeveloper)** para a **T-Fardas**.
 
 
 Se você tem uma loja e se identificou com esse dia a dia, ou quer trocar uma ideia sobre o projeto, fique à vontade para entrar em contato.
