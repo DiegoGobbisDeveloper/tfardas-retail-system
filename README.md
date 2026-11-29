@@ -19,10 +19,19 @@ Assim que o sistema abre, aparece um resumo do mês: quantas vendas foram feitas
 - Aviso automático quando um produto chega no estoque mínimo
 - Histórico de tudo o que entrou e saiu
 
+### Clientes
+A loja atende militares e precisa prestar contas à polícia, então toda venda fica ligada a um cliente cadastrado:
+- Nome completo, CPF (com conferência dos dígitos), Nº de Polícia, telefone e endereço com CEP
+- O endereço se preenche sozinho a partir do CEP
+- Busca por nome, CPF ou Nº de Polícia
+- Lista de clientes em PDF para a prestação de contas
+
 ### Vendas
+- O cliente é buscado no cadastro (ou cadastrado ali mesmo, sem sair da venda)
 - Carrinho com vários produtos, sem deixar vender mais do que tem em estoque
 - Desconto direto no valor final
 - Cartão de crédito, débito, dinheiro, PIX ou **carnê**
+- Ao finalizar, o sistema pergunta se quer enviar o **comprovante em PDF** para o cliente (no celular abre o compartilhar, no computador baixa o PDF e abre a conversa do cliente no WhatsApp)
 
 ### Carnê
 Muita loja ainda vende no carnê, e é aí que as contas costumam se perder. Aqui cada cliente tem o seu histórico:

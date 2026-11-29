@@ -196,3 +196,67 @@ h2 .i{margin-right:4px;color:var(--acc)}
 .t{display:flex;align-items:center;gap:10px}
 .ent .i,.sai .i{width:1em;height:1em}
 input.busca{padding-left:38px;background:#fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2375695a' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-4-4'/%3E%3C/svg%3E") no-repeat 12px center/18px}
+
+/* ---------- Nova venda (tela larga, em 3 passos) ---------- */
+.venda-grid{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(320px,1fr);gap:20px;align-items:start}
+.venda-col{display:flex;flex-direction:column;gap:20px}
+.venda-grid .painel{padding:24px}
+.venda-grid .resumo{position:sticky;top:20px}
+.venda-grid select,.venda-grid input{padding:12px 14px;font-size:15px}
+.venda-grid input.busca{padding-left:40px}
+.num{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:50%;background:var(--side);color:var(--tan-claro);font-size:14px;margin-right:6px}
+.linha .sec{margin-bottom:12px;white-space:nowrap}
+.valor-grande{font-family:var(--titulo);font-size:28px!important;font-weight:600;color:var(--acc2)}
+#descInfo{margin:-6px 0 14px}
+.sug{display:flex;flex-direction:column;gap:6px}
+.sug-item{display:flex;align-items:center;gap:12px;text-align:left;background:#fff;border:1px solid var(--borda);border-radius:10px;padding:10px 12px}
+.sug-item:hover{border-color:var(--tan);background:#faf5ec}
+.sug-item small,.cli-sel small{display:block;color:var(--suave);font-size:12px;font-weight:400}
+.sug .avatar,.cli-sel .avatar{width:36px;height:36px;font-size:14px}
+.sug-vazio{padding:6px 2px}
+.link-acc{background:none;color:var(--acc);font-weight:700;text-decoration:underline}
+.cli-sel{display:flex;align-items:center;gap:14px;padding:14px 16px;border:1px solid var(--tan);background:#faf5ec;border-radius:10px}
+.cli-sel .nome{flex:1}
+.aviso-inc{color:var(--alerta)!important;margin-top:4px}
+.aviso-inc a{color:var(--acc);font-weight:700}
+
+/* ---------- Pergunta do comprovante ---------- */
+.pergunta{text-align:center;padding:6px 4px}
+.pergunta h2{margin:12px 0 6px}
+.pergunta .perg{font-size:17px;font-weight:700;margin:18px 0 6px}
+.ok-circ{width:56px;height:56px;border-radius:50%;background:#dcfce7;color:var(--ok);display:inline-flex;align-items:center;justify-content:center}
+.ok-circ .i{width:30px;height:30px}
+.mbtns.centro{justify-content:center;margin-top:14px}
+.mbtns.centro button{min-width:120px;padding:12px 20px}
+
+/* ---------- Cadastro do cliente ---------- */
+.linha .m{flex:0 0 140px}
+.st.incompleto{background:#fef3c7;color:#92400e}
+.dados-cli{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin:16px 0 12px;font-size:14px}
+.dados-cli small{display:block;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.4px;color:var(--suave)}
+.dados-cli .largo{grid-column:1/-1}
+.cli-acoes{display:flex;gap:8px;margin-bottom:6px}
+.bmini{display:inline-flex;align-items:center;gap:6px;padding:7px 12px;border-radius:7px;background:#ece4d6;font-size:12px;font-weight:600}
+.bmini:hover{background:#dfd3bf}
+.bmini.del{color:var(--erro)}
+h3.sub{font-family:var(--titulo);text-transform:uppercase;letter-spacing:.6px;font-size:14px;font-weight:500;margin:18px 0 4px}
+.compra{border:1px solid var(--borda);border-radius:8px;padding:12px 14px;margin-top:10px}
+.compra-topo{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.compra-acoes{display:flex;align-items:center;gap:10px}
+.compra table{margin-top:10px}
+@media (max-width:900px){
+  .venda-grid{grid-template-columns:1fr}
+  .venda-grid .resumo{position:static}
+  .acoes input{width:100%}
+}
+.acoes #bc{width:280px}
+
+/* ---------- Configurações ---------- */
+.cfg-lista{display:flex;flex-direction:column;gap:10px;margin-bottom:10px}
+.cfg-item{display:flex;align-items:center;gap:14px;text-align:left;background:#fff;border:1px solid var(--borda);border-radius:10px;padding:14px 16px;color:var(--texto)}
+.cfg-item:hover{border-color:var(--tan);background:#faf5ec}
+.cfg-item .i{width:22px;height:22px;color:var(--acc)}
+.cfg-item small{display:block;color:var(--suave);font-size:12px;margin-top:2px}
+.cfg-item.perigo{margin-top:8px;border-color:#f1c7c3}
+.cfg-item.perigo b,.cfg-item.perigo .i{color:var(--erro)}
+.cfg-item.perigo:hover{background:#fbeceb;border-color:var(--erro)}

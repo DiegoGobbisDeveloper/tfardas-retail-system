@@ -37,8 +37,23 @@ $('#modal').addEventListener('mousedown', e => { if (e.target.id === 'modal' && 
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('#modal').classList.contains('aberto')) fecharModal(); });
 
 /* ================= BANCO DE DADOS (localStorage) ================= */
-const vazio = () => ({ produtos:[], vendas:[], movimentos:[], config:{} });
+const vazio = () => ({ produtos:[], vendas:[], movimentos:[], clientes:[], config:{} });
 let db = (() => { try { return { ...vazio(), ...JSON.parse(localStorage.getItem(KEY)) }; } catch { return vazio(); } })();
+
+// Versões antigas guardavam só o nome do cliente na venda: cria o cadastro (incompleto) e liga as vendas a ele
+function migrarClientes() {
+  let mudou = false;
+  db.vendas.forEach(v => {
+    if (v.clienteId || !(v.cliente || '').trim()) return;
+    let c = db.clientes.find(x => chaveCli(x.nome) === chaveCli(v.cliente));
+    if (!c) {
+      c = { id:uid(), nome:v.cliente.trim(), cpf:'', policia:'', telefone:v.telefone || '', cep:'', endereco:'', bairro:'', cidade:'', criado:v.data };
+      db.clientes.push(c);
+    } else if (!c.telefone && v.telefone) c.telefone = v.telefone;
+    v.clienteId = c.id; mudou = true;
+  });
+  return mudou;
+}
 
 function salvar() {
   try { localStorage.setItem(KEY, JSON.stringify(db)); }
@@ -61,6 +76,8 @@ function atualizarBadges() {
 /* ================= NAVEGAÇÃO ================= */
 const telas = { painel:telaPainel, clientes:telaClientes, produtos:telaProdutos, vitrine:telaVitrine, vendas:telaVendas, caixa:telaCaixa };
 function ir(t) {
+  if (!telas[t]) t = 'painel';
+  history.replaceState(null, '', '#' + t);   // guarda a tela no endereço: ao atualizar, continua nela
   document.querySelectorAll('.nav button').forEach(b => b.classList.toggle('ativo', b.dataset.tela === t));
   telas[t]();
   window.scrollTo(0, 0);
@@ -259,20 +276,21 @@ function excluirProduto(id) {
 /* =====================================================
    VENDAS
    ===================================================== */
-let carrinho = [];
+let carrinho = [], cliSel = null;
 function telaVendas() {
-  carrinho = [];
-  const clientes = [...new Set(db.vendas.map(v => v.cliente).filter(Boolean))];
+  carrinho = []; cliSel = null;
   const disp = db.produtos.filter(p => p.qtd > 0);
   main.innerHTML = `
-    <header class="topo"><div><h1>Vendas</h1><p>Lance as vendas da loja</p></div></header>
-    <div class="duas">
-      <section class="painel">
-        <h2>Nova venda</h2>
-        <form id="fv">
-          <label>Nome do cliente<input name="cliente" list="lcli" placeholder="Opcional (obrigatório no carnê)"></label>
-          <datalist id="lcli">${clientes.map(c => `<option value="${esc(c)}">`).join('')}</datalist>
+    <header class="topo"><div><h1>Nova venda</h1><p>Toda venda fica registrada no cadastro do cliente</p></div></header>
+    <form id="fv" class="venda-grid">
+      <div class="venda-col">
+        <section class="painel">
+          <h2><span class="num">1</span> Cliente</h2>
+          <div id="cliBox"></div>
+        </section>
 
+        <section class="painel">
+          <h2><span class="num">2</span> Produtos</h2>
           <div class="linha">
             <label>Produto
               <select id="selp">${disp.length
@@ -283,34 +301,33 @@ function telaVendas() {
             <button type="button" class="btn" id="addp">Adicionar</button>
           </div>
           <div id="carrinho" class="carr"></div>
+        </section>
+      </div>
 
-          <label>Valor da compra (R$) <small style="font-weight:400">— calculado automaticamente, pode dar desconto</small>
-            <input name="total" id="total" type="number" step="0.01" min="0.01"></label>
+      <section class="painel resumo">
+        <h2><span class="num">3</span> Pagamento</h2>
+        <div class="lbl">Forma de pagamento</div>
+        <div class="pagtos">${Object.entries(PAGTOS).map(([k, v], i) =>
+          `<label class="chip"><input type="radio" name="pagamento" value="${k}" ${i === 0 ? 'checked' : ''}><span>${v}</span></label>`).join('')}</div>
 
-          <div class="lbl">Forma de pagamento</div>
-          <div class="pagtos">${Object.entries(PAGTOS).map(([k, v], i) =>
-            `<label class="chip"><input type="radio" name="pagamento" value="${k}" ${i === 0 ? 'checked' : ''}><span>${v}</span></label>`).join('')}</div>
-
-          <div id="carneBox" hidden>
-            <div class="linha">
-              <label>Telefone<input name="telefone" placeholder="(34) 9...." disabled></label>
-              <label class="peq">Parcelas<input name="nparc" type="number" min="1" max="24" step="1" value="3" required disabled></label>
-            </div>
+        <div id="carneBox" hidden>
+          <div class="linha">
+            <label class="peq">Parcelas<input name="nparc" type="number" min="1" max="24" step="1" value="3" required disabled></label>
             <label>1º vencimento<input name="venc" type="date" value="${addMes(hoje(), 1)}" required disabled></label>
           </div>
+        </div>
 
-          <button class="btn grande">${ico('ok')} Finalizar venda</button>
-        </form>
-      </section>
+        <label>Valor da compra (R$)
+          <input name="total" id="total" class="valor-grande" type="number" step="0.01" min="0.01"></label>
+        <p class="custo" id="descInfo">Calculado pelos produtos. Pode alterar para dar desconto.</p>
 
-      <section class="painel">
-        <h2>Vendas lançadas</h2>
-        <input id="bv" class="busca" type="search" placeholder="Buscar por cliente ou produto...">
-        <div id="listaV" class="listaScroll"></div>
+        <button class="btn grande">${ico('ok')} Finalizar venda</button>
       </section>
-    </div>`;
+    </form>`;
 
   $('#addp').onclick = adicionarItem;
+  $('#qtdp').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); adicionarItem(); } };
+  $('#total').oninput = infoDesconto;
   document.querySelectorAll('[name=pagamento]').forEach(r => r.onchange = () => {
     const carne = $('[name=pagamento]:checked').value === 'carne';
     $('#carneBox').hidden = !carne;
@@ -318,8 +335,51 @@ function telaVendas() {
     $('#carneBox').querySelectorAll('input').forEach(i => i.disabled = !carne);
   });
   $('#fv').onsubmit = finalizarVenda;
-  $('#bv').oninput = e => renderVendas(e.target.value);
-  renderCarrinho(); renderVendas('');
+  renderCliVenda(); renderCarrinho();
+}
+
+/* ---------- Cliente da venda: busca no cadastro ---------- */
+function renderCliVenda() {
+  const c = db.clientes.find(x => x.id === cliSel);
+  if (c) {
+    $('#cliBox').innerHTML = `
+      <div class="cli-sel">
+        <div class="avatar">${esc(c.nome[0].toUpperCase())}</div>
+        <div class="nome"><b>${esc(c.nome)}</b>
+          <small>CPF ${esc(c.cpf) || '—'} · Nº Polícia ${esc(c.policia) || '—'} · ${esc(c.telefone) || 'sem telefone'}</small>
+          ${cadastroIncompleto(c) ? `<small class="aviso-inc">${ico('alerta')} Cadastro incompleto — <a href="#" onclick="event.preventDefault();formCliente('${c.id}', x => { cliSel = x.id; renderCliVenda(); })">completar agora</a></small>` : ''}
+        </div>
+        <button type="button" class="sec" onclick="cliSel=null;renderCliVenda();$('#bcli').focus()">Trocar</button>
+      </div>`;
+    return;
+  }
+  $('#cliBox').innerHTML = `
+    <div class="linha">
+      <label>Buscar cliente cadastrado
+        <input id="bcli" class="busca" type="search" autocomplete="off" placeholder="Digite o nome, CPF ou nº de polícia..."></label>
+      <button type="button" class="sec" id="novoCli">+ Novo cliente</button>
+    </div>
+    <div id="sugCli" class="sug"></div>`;
+  const escolher = c => { cliSel = c.id; renderCliVenda(); };
+  const mostrar = () => {
+    const q = $('#bcli').value, achados = buscarClientes(q).slice(0, 8);
+    $('#sugCli').innerHTML = !q.trim() ? '' : achados.length
+      ? achados.map(c => `<button type="button" class="sug-item" data-id="${c.id}">
+          <span class="avatar">${esc(c.nome[0].toUpperCase())}</span>
+          <span><b>${esc(c.nome)}</b><small>CPF ${esc(c.cpf) || '—'} · Nº Polícia ${esc(c.policia) || '—'}</small></span></button>`).join('')
+      : `<p class="custo sug-vazio">Nenhum cliente encontrado. <button type="button" class="link-acc" id="cadQ">Cadastrar "${esc(q.trim())}"</button></p>`;
+    $('#sugCli').querySelectorAll('.sug-item').forEach(b => b.onclick = () => escolher(db.clientes.find(x => x.id === b.dataset.id)));
+    if ($('#cadQ')) $('#cadQ').onclick = () => formCliente(null, escolher, /\d/.test(q) ? '' : q.trim());
+  };
+  $('#bcli').oninput = mostrar;
+  // Enter escolhe o primeiro da lista (e não finaliza a venda sem querer)
+  $('#bcli').onkeydown = e => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    const c = buscarClientes($('#bcli').value)[0];
+    if (c) escolher(c);
+  };
+  $('#novoCli').onclick = () => formCliente(null, escolher);
 }
 
 function adicionarItem() {
@@ -336,25 +396,34 @@ function adicionarItem() {
   renderCarrinho();
 }
 
+const somaCarrinho = () => carrinho.reduce((s, i) => s + i.qtd * i.preco, 0);
 function renderCarrinho() {
-  const soma = carrinho.reduce((s, i) => s + i.qtd * i.preco, 0);
+  const soma = somaCarrinho();
   $('#carrinho').innerHTML = carrinho.length ? `
     <table>
-      <tr><th>Produto</th><th>Qtd</th><th>Subtotal</th><th></th></tr>
-      ${carrinho.map((i, n) => `<tr><td>${esc(i.nome)}</td><td>${i.qtd}</td><td>${brl(i.qtd * i.preco)}</td>
+      <tr><th>Produto</th><th>Qtd</th><th>Preço</th><th>Subtotal</th><th></th></tr>
+      ${carrinho.map((i, n) => `<tr><td>${esc(i.nome)}</td><td>${i.qtd}</td><td>${brl(i.preco)}</td><td>${brl(i.qtd * i.preco)}</td>
         <td><button type="button" class="rm" onclick="carrinho.splice(${n},1);renderCarrinho()">×</button></td></tr>`).join('')}
     </table>
     <div class="total-linha"><span>Total dos produtos</span><span>${brl(soma)}</span></div>`
     : '<p class="custo" style="padding:4px 0 6px">Nenhum produto adicionado.</p>';
   $('#total').value = soma ? soma.toFixed(2) : '';
+  infoDesconto();
+}
+
+function infoDesconto() {
+  const soma = somaCarrinho(), t = Number($('#total').value);
+  $('#descInfo').textContent = soma && t && t < soma
+    ? `Desconto de ${brl(soma - t)} sobre ${brl(soma)}`
+    : 'Calculado pelos produtos. Pode alterar para dar desconto.';
 }
 
 function finalizarVenda(e) {
   e.preventDefault();
   const d = Object.fromEntries(new FormData(e.target));
-  const cliente = d.cliente.trim();
+  const c = db.clientes.find(x => x.id === cliSel);
+  if (!c) { toast('Escolha o cliente da venda (ou cadastre um novo)', 'erro'); $('#bcli')?.focus(); return; }
   if (!carrinho.length) return toast('Adicione pelo menos um produto', 'erro');
-  if (d.pagamento === 'carne' && !cliente) return toast('No carnê, o nome do cliente é obrigatório', 'erro');
   for (const i of carrinho) {
     const p = db.produtos.find(x => x.id === i.produtoId);
     if (!p || p.qtd < i.qtd) return toast(`Estoque insuficiente: ${i.nome}`, 'erro');
@@ -362,13 +431,12 @@ function finalizarVenda(e) {
 
   const total = Math.round(Number(d.total) * 100) / 100;
   if (!(total > 0)) return toast('Informe o valor da compra', 'erro');
-  const venda = { id:uid(), data:new Date().toISOString(), cliente, itens:carrinho, total, pagamento:d.pagamento };
+  const venda = { id:uid(), data:new Date().toISOString(), clienteId:c.id, cliente:c.nome, itens:carrinho, total, pagamento:d.pagamento };
 
   if (d.pagamento === 'carne') {
     const n = Math.min(24, Math.max(1, Math.floor(+d.nparc) || 1));
     // conta em centavos inteiros para não perder/sobrar centavo no arredondamento
     const cent = Math.round(total * 100), base = Math.floor(cent / n);
-    venda.telefone = (d.telefone || '').trim();
     venda.parcelas = Array.from({ length:n }, (_, k) => ({
       n: k + 1,
       valor: (k === n - 1 ? cent - base * (n - 1) : base) / 100, // última parcela acerta os centavos
@@ -381,31 +449,91 @@ function finalizarVenda(e) {
   carrinho.forEach(i => {
     const p = db.produtos.find(x => x.id === i.produtoId);
     p.qtd -= i.qtd;
-    mov(p, 'saida', i.qtd, 'Venda' + (cliente ? ' — ' + cliente : ''));
+    mov(p, 'saida', i.qtd, 'Venda — ' + c.nome);
     if (p.qtd <= p.minimo) toast(`${p.nome}: estoque baixo (${p.qtd} un.)`, 'alerta');
   });
 
   db.vendas.push(venda);
-  salvar(); toast(`Venda de ${brl(total)} lançada`); telaVendas();
+  salvar(); telaVendas();
+  perguntarComprovante(venda);
 }
 
-function renderVendas(filtro) {
-  const f = filtro.toLowerCase();
-  const lista = db.vendas.slice().reverse().filter(v =>
-    (v.cliente || '').toLowerCase().includes(f) || v.itens.some(i => i.nome.toLowerCase().includes(f)));
-  $('#listaV').innerHTML = lista.length ? lista.map(v => `
-    <div class="vitem">
-      <div>
-        <b>${esc(v.cliente) || 'Cliente não informado'}</b>
-        <div class="meta">${fmtDataHora(v.data)}</div>
-        <div class="meta">${v.itens.map(i => `${i.qtd}× ${esc(i.nome)}`).join(', ')}</div>
+/* ---------- Comprovante ---------- */
+function perguntarComprovante(v) {
+  modal(`
+    <div class="pergunta">
+      <div class="ok-circ">${ico('ok')}</div>
+      <h2>Venda lançada</h2>
+      <p>${esc(v.cliente)} · <b>${brl(v.total)}</b> · ${PAGTOS[v.pagamento]}${v.parcelas ? ` ${v.parcelas.length}x` : ''}</p>
+      <p class="perg">Enviar comprovante para o cliente?</p>
+      <div class="mbtns centro">
+        <button class="sec" onclick="fecharModal();ir('painel')">Não</button>
+        <button class="btn" onclick="enviarComprovante('${v.id}', true)">${ico('pdf')} Sim</button>
       </div>
-      <div class="val">
-        <b>${brl(v.total)}</b>
-        <span class="pill ${v.pagamento}">${PAGTOS[v.pagamento]}${v.parcelas ? ` ${v.parcelas.length}x` : ''}</span><br>
-        <button class="link" onclick="cancelarVenda('${v.id}')">Cancelar venda</button>
-      </div>
-    </div>`).join('') : '<p class="custo">Nenhuma venda lançada.</p>';
+    </div>`);
+}
+
+function pdfComprovante(v) {
+  const c = db.clientes.find(x => x.id === v.clienteId) || { nome:v.cliente };
+  const doc = new window.jspdf.jsPDF({ format:'a5' });
+  const cor = [22, 19, 15];
+  const tab = (head, body, extra = {}) => doc.autoTable({
+    startY:doc.lastAutoTable.finalY + 6, head:[head], body, margin:{ left:12, right:12 },
+    headStyles:{ fillColor:cor, textColor:[216, 195, 160] }, styles:{ fontSize:9 }, ...extra });
+
+  doc.addImage(MARCA, 'PNG', 12, 8, 18, 16);
+  doc.setFontSize(15); doc.text(`${LOJA} — Comprovante de compra`, 34, 15);
+  doc.setFontSize(9); doc.setTextColor(100);
+  doc.text(`Nº ${v.id.toUpperCase()}   ·   ${fmtDataHora(v.data)}`, 34, 21);
+  doc.setTextColor(0);
+
+  doc.autoTable({ startY:30, margin:{ left:12, right:12 }, head:[['Cliente', '']], body:[
+      ['Nome', c.nome || '-'], ['CPF', c.cpf || '-'], ['Nº de Polícia', c.policia || '-'], ['Telefone', c.telefone || '-']],
+    headStyles:{ fillColor:cor, textColor:[216, 195, 160] }, styles:{ fontSize:9 }, columnStyles:{ 0:{ cellWidth:32, fontStyle:'bold' } } });
+
+  const soma = v.itens.reduce((s, i) => s + i.qtd * i.preco, 0);
+  tab(['Produto', 'Qtd', 'Preço', 'Subtotal'], v.itens.map(i => [i.nome, i.qtd, brl(i.preco), brl(i.qtd * i.preco)]),
+    { columnStyles:{ 1:{ halign:'center' }, 2:{ halign:'right' }, 3:{ halign:'right' } } });
+
+  const resumo = [];
+  if (Math.abs(soma - v.total) > 0.004) resumo.push(['Subtotal', brl(soma)], ['Desconto', '- ' + brl(soma - v.total)]);
+  resumo.push(['Total', brl(v.total)], ['Forma de pagamento', PAGTOS[v.pagamento] + (v.parcelas ? ` em ${v.parcelas.length}x` : '')]);
+  tab(['Pagamento', ''], resumo, { columnStyles:{ 0:{ cellWidth:50, fontStyle:'bold' }, 1:{ halign:'right' } } });
+
+  if (v.parcelas) tab(['Parcela', 'Vencimento', 'Valor'],
+    v.parcelas.map(p => [`${p.n}/${v.parcelas.length}`, fmtDia(p.venc), brl(p.valor)]), { columnStyles:{ 2:{ halign:'right' } } });
+
+  doc.setFontSize(9); doc.setTextColor(100);
+  doc.text('Obrigado pela preferência!', doc.internal.pageSize.getWidth() / 2, doc.lastAutoTable.finalY + 12, { align:'center' });
+  return doc;
+}
+
+async function enviarComprovante(id, voltarPainel) {
+  const v = db.vendas.find(x => x.id === id);
+  if (!v) return;
+  if (!window.jspdf) {
+    toast('Sem internet: o gerador de PDF não carregou. Tente de novo pela tela de Clientes.', 'erro');
+  } else {
+    const c = db.clientes.find(x => x.id === v.clienteId) || {};
+    const doc = pdfComprovante(v);
+    const nomeArq = `comprovante_${slug(v.cliente)}_${diaLocal(v.data)}.pdf`;
+    const msg = `Olá, ${v.cliente}! Segue o comprovante da sua compra na ${LOJA}: ${brl(v.total)} no ${PAGTOS[v.pagamento]}.`;
+    const fone = numeroWhats(c.telefone);
+    const arq = new File([doc.output('blob')], nomeArq, { type:'application/pdf' });
+    // No celular: abre o "Compartilhar" com o PDF anexado (escolhe o WhatsApp do cliente)
+    if (matchMedia('(pointer:coarse)').matches && navigator.canShare && navigator.canShare({ files:[arq] })) {
+      try { await navigator.share({ files:[arq], title:'Comprovante ' + LOJA, text:msg }); } catch { /* cancelou */ }
+    } else {
+      // No computador: baixa o PDF e abre a conversa do cliente no WhatsApp para anexar
+      doc.save(nomeArq);
+      if (fone) {
+        window.open(`https://wa.me/${fone}?text=${encodeURIComponent(msg)}`, '_blank');
+        toast('PDF baixado. Anexe o arquivo na conversa do WhatsApp que abriu.');
+      } else toast('PDF do comprovante baixado');
+    }
+  }
+  fecharModal();
+  if (voltarPainel) ir('painel');
 }
 
 function cancelarVenda(id) {
@@ -414,14 +542,15 @@ function cancelarVenda(id) {
   const aviso = pagas.length
     ? `\n\nATENÇÃO: ${pagas.length} parcela(s) desse carnê já foram recebidas (${brl(soma(pagas, p => p.valor))}). Esses recebimentos também vão sair do caixa e dos relatórios.`
     : '';
-  if (!confirm(`Cancelar a venda de ${brl(v.total)}? Os produtos voltam para o estoque.${aviso}`)) return;
+  if (!confirm(`Cancelar a venda de ${brl(v.total)} para ${v.cliente || 'cliente não informado'}? Os produtos voltam para o estoque.${aviso}`)) return;
   v.itens.forEach(i => {
     const p = db.produtos.find(x => x.id === i.produtoId);
     if (p) { p.qtd += i.qtd; mov(p, 'entrada', i.qtd, 'Venda cancelada'); }
   });
   db.vendas = db.vendas.filter(x => x.id !== id);
-  salvar(); toast('Venda cancelada'); telaVendas();
+  salvar(); toast('Venda cancelada'); renderClientes($('#bc') ? $('#bc').value : '');
 }
+
 
 /* =====================================================
    CAIXA (dashboard + PDF)
@@ -603,16 +732,49 @@ function gerarPDF() {
 }
 
 /* =====================================================
-   CLIENTES (carnê)
+   CLIENTES (cadastro dos militares + compras + carnê)
    ===================================================== */
+const soDig = s => String(s ?? '').replace(/\D/g, '');
+const norm  = s => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+const slug  = s => norm(s).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'cliente';
+function mascara(v, tipo) {
+  const d = soDig(v);
+  if (tipo === 'cpf') return d.slice(0, 11).replace(/(\d{3})(\d)/, '$1.$2').replace(/(\d{3})(\d)/, '$1.$2').replace(/(\d{3})(\d{1,2})$/, '$1-$2');
+  if (tipo === 'cep') return d.slice(0, 8).replace(/(\d{5})(\d)/, '$1-$2');
+  const t = d.slice(0, 11);   // telefone
+  if (t.length > 10) return t.replace(/(\d{2})(\d{5})(\d{4})/, '($1) $2-$3');
+  if (t.length > 6)  return t.replace(/(\d{2})(\d{4})(\d{0,4})/, '($1) $2-$3');
+  if (t.length > 2)  return t.replace(/(\d{2})(\d{0,5})/, '($1) $2');
+  return t;
+}
+function cpfValido(cpf) {
+  const d = soDig(cpf);
+  if (d.length !== 11 || /^(\d)\1{10}$/.test(d)) return false;
+  const dv = n => { let s = 0; for (let i = 0; i < n; i++) s += +d[i] * (n + 1 - i); const r = s * 10 % 11; return r === 10 ? 0 : r; };
+  return dv(9) === +d[9] && dv(10) === +d[10];
+}
+const cadastroIncompleto = c => !c.cpf || !c.policia || !c.telefone || !c.cep || !c.endereco;
+const enderecoCompleto = c => [c.endereco, c.bairro, c.cidade, c.cep && 'CEP ' + c.cep].filter(Boolean).join(' · ') || '—';
+
+// Busca por nome, CPF ou nº de polícia (sem ligar para acento ou pontuação)
+function combina(c, q) {
+  const t = norm(q.trim()), dig = soDig(q);
+  if (!t) return true;
+  return norm(c.nome).includes(t) || norm(c.policia).includes(t)
+    || (dig.length >= 3 && (soDig(c.cpf).includes(dig) || soDig(c.policia).includes(dig)));
+}
+const buscarClientes = q => q.trim() ? db.clientes.filter(c => combina(c, q)).sort((a, b) => a.nome.localeCompare(b.nome)) : [];
+
 let soEmAberto = false;
 function telaClientes() {
   main.innerHTML = `
     <header class="topo">
-      <div><h1>Clientes</h1><p>Clientes com compras no carnê</p></div>
+      <div><h1>Clientes</h1><p>${db.clientes.length} cliente(s) cadastrado(s)</p></div>
       <div class="acoes">
         <label class="chip"><input type="checkbox" id="soAb" ${soEmAberto ? 'checked' : ''}><span>Só com saldo em aberto</span></label>
-        <input id="bc" class="busca" type="search" placeholder="Buscar cliente...">
+        <input id="bc" class="busca" type="search" placeholder="Nome, CPF ou nº de polícia...">
+        <button class="sec" onclick="pdfClientes()">${ico('pdf')} Lista em PDF</button>
+        <button class="btn" onclick="formCliente()">+ Novo cliente</button>
       </div>
     </header>
     <div id="listaC"></div>`;
@@ -621,55 +783,162 @@ function telaClientes() {
   renderClientes('');
 }
 
-function agruparClientes() {
-  const mapa = {};
-  db.vendas.filter(v => v.pagamento === 'carne').forEach(v => {
-    const k = chaveCli(v.cliente);
-    mapa[k] ??= { nome:v.cliente, telefone:'', vendas:[] };
-    if (v.telefone) mapa[k].telefone = v.telefone;
-    mapa[k].vendas.push(v);
-  });
-  return Object.values(mapa).map(c => {
-    const parc = c.vendas.flatMap(v => v.parcelas);
-    const total = c.vendas.reduce((s, v) => s + v.total, 0);
-    const pago = parc.filter(p => p.pago).reduce((s, p) => s + p.valor, 0);
+function dadosClientes() {
+  return db.clientes.map(c => {
+    const vendas = db.vendas.filter(v => v.clienteId === c.id);
+    const parc = vendas.flatMap(v => v.parcelas || []);
+    const saldo = +soma(parc.filter(p => !p.pago), p => p.valor).toFixed(2);
     const atrasadas = parc.filter(p => !p.pago && p.venc < hoje()).length;
-    return { ...c, total, pago, saldo:+(total - pago).toFixed(2), atrasadas };
-  }).sort((a, b) => b.atrasadas - a.atrasadas || b.saldo - a.saldo);
+    return { c, vendas, saldo, atrasadas };
+  }).sort((a, b) => b.atrasadas - a.atrasadas || b.saldo - a.saldo || a.c.nome.localeCompare(b.c.nome));
+}
+
+function compraHTML(v) {
+  return `
+  <div class="compra">
+    <div class="compra-topo">
+      <div><b>${fmtDataHora(v.data)}</b> — ${brl(v.total)}
+        <span class="pill ${v.pagamento}">${PAGTOS[v.pagamento]}${v.parcelas ? ` ${v.parcelas.length}x` : ''}</span>
+        <div class="custo">${v.itens.map(i => `${i.qtd}× ${esc(i.nome)}`).join(', ')}</div></div>
+      <div class="compra-acoes">
+        <button class="bmini" onclick="enviarComprovante('${v.id}')">${ico('pdf')} Comprovante</button>
+        <button class="link" onclick="cancelarVenda('${v.id}')">Cancelar venda</button>
+      </div>
+    </div>
+    ${v.parcelas ? `<table>
+      <tr><th>Parcela</th><th>Vencimento</th><th>Valor</th><th>Situação</th><th></th></tr>
+      ${v.parcelas.map(p => {
+        const st = p.pago ? 'pago' : p.venc < hoje() ? 'atrasado' : 'aberto';
+        return `<tr><td>${p.n}/${v.parcelas.length}</td><td>${fmtDia(p.venc)}</td><td>${brl(p.valor)}</td>
+          <td><span class="st ${st}">${st === 'pago' ? 'Pago em ' + fmtDia(diaLocal(p.dataPgto)) + (p.forma ? ' · ' + PAGTOS[p.forma] : '') : st === 'atrasado' ? 'Atrasada' : 'Em aberto'}</span></td>
+          <td>${p.pago
+            ? `<button class="bpg desf" onclick="pagarParcela('${v.id}',${p.n})">Desfazer</button>`
+            : `<button class="bpg" onclick="pagarParcela('${v.id}',${p.n})">Receber</button>`}</td></tr>`;
+      }).join('')}
+    </table>` : ''}
+  </div>`;
 }
 
 function renderClientes(filtro) {
-  const f = filtro.toLowerCase();
+  if (!$('#listaC')) return;
   const abertos = new Set([...document.querySelectorAll('.cli.aberto')].map(e => e.dataset.k));
-  const lista = agruparClientes().filter(c => c.nome.toLowerCase().includes(f) && (!soEmAberto || c.saldo > 0));
-  $('#listaC').innerHTML = lista.length ? lista.map(c => {
-    const k = chaveCli(c.nome);
-    return `
-    <div class="cli ${abertos.has(k) ? 'aberto' : ''}" data-k="${esc(k)}">
+  const lista = dadosClientes().filter(x => combina(x.c, filtro) && (!soEmAberto || x.saldo > 0));
+  $('#listaC').innerHTML = lista.length ? lista.map(({ c, vendas, saldo, atrasadas }) => `
+    <div class="cli ${abertos.has(c.id) ? 'aberto' : ''}" data-k="${c.id}">
       <div class="cli-topo" onclick="this.parentElement.classList.toggle('aberto')">
         <div class="avatar">${esc(c.nome[0].toUpperCase())}</div>
-        <div class="nome"><b>${esc(c.nome)}</b><small>${esc(c.telefone) || 'sem telefone'} · ${c.vendas.length} compra(s)</small></div>
-        ${c.atrasadas ? `<span class="st atrasado">${c.atrasadas} atrasada(s)</span>` : ''}
-        <div class="saldo"><small class="custo">Saldo devedor</small><b style="color:${c.saldo > 0 ? 'var(--erro)' : 'var(--ok)'}">${brl(c.saldo)}</b></div>
+        <div class="nome"><b>${esc(c.nome)}</b>
+          <small>CPF ${esc(c.cpf) || '—'} · Nº Polícia ${esc(c.policia) || '—'} · ${vendas.length} compra(s)</small></div>
+        ${cadastroIncompleto(c) ? '<span class="st incompleto">Cadastro incompleto</span>' : ''}
+        ${atrasadas ? `<span class="st atrasado">${atrasadas} atrasada(s)</span>` : ''}
+        <div class="saldo"><small class="custo">Saldo devedor</small><b style="color:${saldo > 0 ? 'var(--erro)' : 'var(--ok)'}">${brl(saldo)}</b></div>
       </div>
       <div class="cli-corpo">
-        ${c.vendas.map(v => `
-          <p style="margin:14px 0 6px"><b>Compra de ${fmtDia(diaLocal(v.data))}</b> — ${brl(v.total)}
-            <span class="custo">· ${v.itens.map(i => `${i.qtd}× ${esc(i.nome)}`).join(', ')}</span></p>
-          <table>
-            <tr><th>Parcela</th><th>Vencimento</th><th>Valor</th><th>Situação</th><th></th></tr>
-            ${v.parcelas.map(p => {
-              const st = p.pago ? 'pago' : p.venc < hoje() ? 'atrasado' : 'aberto';
-              return `<tr><td>${p.n}/${v.parcelas.length}</td><td>${fmtDia(p.venc)}</td><td>${brl(p.valor)}</td>
-                <td><span class="st ${st}">${st === 'pago' ? 'Pago em ' + fmtDia(diaLocal(p.dataPgto)) + (p.forma ? ' · ' + PAGTOS[p.forma] : '') : st === 'atrasado' ? 'Atrasada' : 'Em aberto'}</span></td>
-                <td>${p.pago
-                  ? `<button class="bpg desf" onclick="pagarParcela('${v.id}',${p.n})">Desfazer</button>`
-                  : `<button class="bpg" onclick="pagarParcela('${v.id}',${p.n})">Receber</button>`}</td></tr>`;
-            }).join('')}
-          </table>`).join('')}
+        <div class="dados-cli">
+          <div><small>CPF</small>${esc(c.cpf) || '—'}</div>
+          <div><small>Nº de Polícia</small>${esc(c.policia) || '—'}</div>
+          <div><small>Telefone</small>${esc(c.telefone) || '—'}</div>
+          <div class="largo"><small>Endereço</small>${esc(enderecoCompleto(c))}</div>
+        </div>
+        <div class="cli-acoes">
+          <button class="bmini" onclick="formCliente('${c.id}')">Editar cadastro</button>
+          <button class="bmini del" onclick="excluirCliente('${c.id}')">Excluir cliente</button>
+        </div>
+        <h3 class="sub">Compras</h3>
+        ${vendas.length ? vendas.slice().reverse().map(compraHTML).join('') : '<p class="custo">Nenhuma compra ainda.</p>'}
       </div>
-    </div>`;
-  }).join('') : `<div class="vazio">${db.vendas.some(v => v.pagamento === 'carne') ? 'Nenhum cliente encontrado.' : 'Nenhuma venda no carnê ainda.'}</div>`;
+    </div>`).join('')
+    : `<div class="vazio">${db.clientes.length ? 'Nenhum cliente encontrado.' : 'Nenhum cliente cadastrado. Clique em <b>+ Novo cliente</b> para começar.'}</div>`;
+}
+
+// aoSalvar: o que fazer depois de salvar (na venda, já escolhe o cliente)
+function formCliente(id, aoSalvar, nomeIni = '') {
+  const c = db.clientes.find(x => x.id === id) || { nome:nomeIni, cpf:'', policia:'', telefone:'', cep:'', endereco:'', bairro:'', cidade:'' };
+  modal(`
+    <h2>${id ? 'Editar cliente' : 'Novo cliente'}</h2>
+    <form id="fc">
+      <label>Nome completo<input name="nome" required value="${esc(c.nome)}" placeholder="Nome e sobrenome"></label>
+      <div class="linha">
+        <label>CPF<input name="cpf" required inputmode="numeric" value="${esc(c.cpf)}" placeholder="000.000.000-00"></label>
+        <label>Nº de Polícia<input name="policia" required value="${esc(c.policia)}"></label>
+      </div>
+      <label>Telefone<input name="telefone" required inputmode="tel" value="${esc(c.telefone)}" placeholder="(34) 99999-9999"></label>
+      <div class="linha">
+        <label class="m">CEP<input name="cep" required inputmode="numeric" value="${esc(c.cep)}" placeholder="00000-000"></label>
+        <label>Cidade / UF<input name="cidade" value="${esc(c.cidade)}"></label>
+      </div>
+      <label>Endereço<input name="endereco" required value="${esc(c.endereco)}" placeholder="Rua, número, complemento"></label>
+      <label>Bairro<input name="bairro" value="${esc(c.bairro)}"></label>
+      <p class="custo" id="cepInfo"></p>
+      <div class="mbtns"><button type="button" class="sec" onclick="fecharModal()">Cancelar</button><button class="btn">Salvar cliente</button></div>
+    </form>`);
+  const f = $('#fc');
+  ['cpf', 'telefone', 'cep'].forEach(n => f[n].oninput = () => { f[n].value = mascara(f[n].value, n); if (n === 'cep') buscarCep(f); });
+  f.nome.focus();
+
+  f.onsubmit = e => {
+    e.preventDefault();
+    const d = Object.fromEntries([...new FormData(f)].map(([k, v]) => [k, v.trim().replace(/\s+/g, ' ')]));
+    const erro = (msg, campo) => { toast(msg, 'erro'); f[campo].focus(); };
+    if (d.nome.split(' ').length < 2) return erro('Digite o nome completo (nome e sobrenome)', 'nome');
+    if (!cpfValido(d.cpf)) return erro('CPF inválido. Confira os números.', 'cpf');
+    const outro = db.clientes.find(x => x.id !== id && soDig(x.cpf) === soDig(d.cpf));
+    if (outro) return erro(`Esse CPF já está cadastrado para ${outro.nome}`, 'cpf');
+    if (soDig(d.telefone).length < 10) return erro('Digite o telefone com DDD', 'telefone');
+    if (soDig(d.cep).length !== 8) return erro('CEP inválido: são 8 números', 'cep');
+
+    let cli;
+    if (id) {
+      cli = Object.assign(c, d);
+      db.vendas.forEach(v => { if (v.clienteId === id) v.cliente = cli.nome; });   // mantém o nome igual no caixa e nos relatórios
+    } else {
+      cli = { id:uid(), ...d, criado:new Date().toISOString() };
+      db.clientes.push(cli);
+    }
+    salvar(); fecharModal(); toast('Cliente salvo');
+    if (aoSalvar) aoSalvar(cli); else telaClientes();
+  };
+}
+
+// Preenche rua, bairro e cidade pelo CEP (ViaCEP). Sem internet, preenche à mão.
+async function buscarCep(f) {
+  const cep = soDig(f.cep.value);
+  if (cep.length !== 8) return;
+  try {
+    const r = await (await fetch(`https://viacep.com.br/ws/${cep}/json/`)).json();
+    if (!$('#fc') || soDig(f.cep.value) !== cep) return;   // formulário fechou ou o CEP mudou
+    if (r.erro) { $('#cepInfo').textContent = 'CEP não encontrado. Preencha o endereço à mão.'; return; }
+    $('#cepInfo').textContent = '';
+    if (r.bairro) f.bairro.value = r.bairro;
+    if (r.localidade) f.cidade.value = `${r.localidade}/${r.uf}`;
+    if (!f.endereco.value.trim() && r.logradouro) { f.endereco.value = r.logradouro + ', '; f.endereco.focus(); }
+  } catch { /* sem internet: segue manual */ }
+}
+
+function excluirCliente(id) {
+  const c = db.clientes.find(x => x.id === id);
+  const n = db.vendas.filter(v => v.clienteId === id).length;
+  if (n) return toast(`${c.nome} tem ${n} compra(s) registrada(s). Para excluir, cancele as compras antes.`, 'erro');
+  if (!confirm(`Excluir o cadastro de ${c.nome}?`)) return;
+  db.clientes = db.clientes.filter(x => x.id !== id);
+  salvar(); toast('Cliente excluído'); telaClientes();
+}
+
+function pdfClientes() {
+  if (!window.jspdf) return toast('Sem internet: o gerador de PDF não carregou', 'erro');
+  if (!db.clientes.length) return toast('Nenhum cliente cadastrado', 'erro');
+  const doc = new window.jspdf.jsPDF({ orientation:'landscape' });
+  doc.addImage(MARCA, 'PNG', 14, 8, 20, 18);
+  doc.setFontSize(17); doc.text(`${LOJA} — Clientes cadastrados`, 38, 17);
+  doc.setFontSize(10); doc.setTextColor(100);
+  doc.text(`${db.clientes.length} cliente(s)   ·   Emitido em: ${new Date().toLocaleString('pt-BR')}`, 38, 23);
+  doc.setTextColor(0);
+  doc.autoTable({ startY:32, head:[['Nome completo', 'CPF', 'Nº de Polícia', 'Telefone', 'Endereço', 'Compras']],
+    body:db.clientes.slice().sort((a, b) => a.nome.localeCompare(b.nome)).map(c => [
+      c.nome, c.cpf || '-', c.policia || '-', c.telefone || '-', enderecoCompleto(c).replace('—', '-'),
+      db.vendas.filter(v => v.clienteId === c.id).length]),
+    headStyles:{ fillColor:[22, 19, 15], textColor:[216, 195, 160] }, styles:{ fontSize:9 }, columnStyles:{ 4:{ cellWidth:90 } } });
+  doc.save(`clientes_${hoje()}.pdf`);
 }
 
 function pagarParcela(vendaId, n) {
@@ -702,13 +971,30 @@ function pagarParcela(vendaId, n) {
   };
 }
 
+
+/* ================= CONFIGURAÇÕES ================= */
+// Backup e limpeza ficam aqui dentro, e não expostos no menu
+function configuracoes() {
+  modal(`
+    <h2>${ico('config')} Configurações</h2>
+    <div class="cfg-lista">
+      <button class="cfg-item" onclick="exportarBackup()">${ico('baixar')}
+        <span><b>Salvar backup</b><small>Baixa um arquivo com todos os dados do sistema</small></span></button>
+      <button class="cfg-item" onclick="fecharModal();$('#fileBackup').click()">${ico('enviar')}
+        <span><b>Restaurar backup</b><small>Volta os dados a partir de um arquivo de backup</small></span></button>
+      <button class="cfg-item perigo" onclick="limparSistema()">${ico('lixo')}
+        <span><b>Limpar sistema</b><small>Apaga todos os dados. Não pode ser desfeito</small></span></button>
+    </div>
+    <div class="mbtns"><button class="sec" onclick="fecharModal()">Fechar</button></div>`);
+}
+
 /* ================= LIMPAR SISTEMA ================= */
 function limparSistema() {
   modal(`
     <h2 style="color:var(--erro)">${ico('alerta')} Você quer mesmo apagar todo o sistema?</h2>
     <div class="aviso-del">
       Serão apagados <b>${db.produtos.length}</b> produto(s), <b>${db.vendas.length}</b> venda(s),
-      todos os clientes do carnê e o histórico de estoque.<br><b>Essa ação não pode ser desfeita.</b>
+      <b>${db.clientes.length}</b> cliente(s) cadastrado(s) e o histórico de estoque.<br><b>Essa ação não pode ser desfeita.</b>
     </div>
     <p class="custo" style="margin-bottom:14px">Dica: salve um backup antes, assim dá para recuperar depois.</p>
     <div class="mbtns" style="flex-wrap:wrap">
@@ -736,9 +1022,9 @@ $('#fileBackup').onchange = e => {
   r.onload = () => {
     try {
       const dados = JSON.parse(r.result);
-      if (!dados || !Array.isArray(dados.produtos) || ['vendas', 'movimentos'].some(k => dados[k] !== undefined && !Array.isArray(dados[k]))) throw 0;
+      if (!dados || !Array.isArray(dados.produtos) || ['vendas', 'movimentos', 'clientes'].some(k => dados[k] !== undefined && !Array.isArray(dados[k]))) throw 0;
       if (!confirm('Restaurar este backup? Os dados atuais serão substituídos.')) return;
-      db = { ...vazio(), ...dados }; salvar(); toast('Backup restaurado'); ir('produtos');
+      db = { ...vazio(), ...dados }; migrarClientes(); salvar(); toast('Backup restaurado'); ir('produtos');
     } catch { toast('Arquivo de backup inválido', 'erro'); }
   };
   r.readAsText(f); e.target.value = '';
@@ -747,8 +1033,9 @@ $('#fileBackup').onchange = e => {
 /* ================= INICIALIZAÇÃO ================= */
 document.documentElement.style.setProperty('--marca', `url(${MARCA})`);
 document.querySelectorAll('[data-i]').forEach(e => e.innerHTML = ico(e.dataset.i));
+if (migrarClientes()) salvar();
 atualizarBadges();
-ir('painel');
+ir(location.hash.slice(1));   // abre na tela em que estava (ou no painel)
 const nb = estoqueBaixo().length, na = parcelasAtrasadas().length;
 if (nb) toast(`${nb} produto(s) com estoque baixo`, 'alerta');
 if (na) toast(`${na} parcela(s) de carnê atrasada(s)`, 'alerta');
