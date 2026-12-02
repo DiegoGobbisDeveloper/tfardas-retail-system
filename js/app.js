@@ -28,10 +28,32 @@ function toast(msg, tipo = '') {
   el.innerHTML = ico(tipo ? 'alerta' : 'ok');
   el.append(msg);   // mensagem entra como texto puro
   $('#toast').appendChild(el);
-  setTimeout(() => el.remove(), 3500);
+  setTimeout(() => { el.classList.add('sai'); setTimeout(() => el.remove(), 200); }, 3500);
 }
-function modal(html) { $('#modal').innerHTML = `<div class="caixa-modal">${html}</div>`; $('#modal').classList.add('aberto'); }
-function fecharModal() { $('#modal').classList.remove('aberto'); }
+let focoAntes = null;
+const focaveis = () => [...$('#modal').querySelectorAll('button:not([disabled]),input:not([disabled]):not([type=hidden]),select,textarea,a[href]')].filter(e => e.offsetParent || e.type === 'file');
+function modal(html, classe = '') {
+  const m = $('#modal');
+  if (!m.classList.contains('aberto')) focoAntes = document.activeElement;
+  m.innerHTML = `<div class="caixa-modal ${classe}">${html}</div>`;
+  const h = m.querySelector('h2');
+  if (h) { h.id = 'modalTitulo'; m.setAttribute('aria-labelledby', 'modalTitulo'); } else m.removeAttribute('aria-labelledby');
+  m.classList.add('aberto');
+  (m.querySelector('[autofocus]') || m.querySelector('input:not([type=file]):not([type=radio]),select,textarea') || focaveis()[0])?.focus();
+}
+function fecharModal() {
+  $('#modal').classList.remove('aberto');
+  if (focoAntes && document.contains(focoAntes)) focoAntes.focus();
+  focoAntes = null;
+}
+// Tab não sai da janela aberta
+$('#modal').addEventListener('keydown', e => {
+  if (e.key !== 'Tab') return;
+  const f = focaveis(); if (!f.length) return;
+  const [pri, ult] = [f[0], f[f.length - 1]];
+  if (e.shiftKey && document.activeElement === pri) { e.preventDefault(); ult.focus(); }
+  else if (!e.shiftKey && document.activeElement === ult) { e.preventDefault(); pri.focus(); }
+});
 // Clique fora fecha o modal, menos quando há formulário (para não perder o que foi digitado)
 $('#modal').addEventListener('mousedown', e => { if (e.target.id === 'modal' && !$('#modal form')) fecharModal(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('#modal').classList.contains('aberto')) fecharModal(); });
@@ -57,8 +79,7 @@ function migrarClientes() {
 
 function salvar() {
   try { localStorage.setItem(KEY, JSON.stringify(db)); }
-  catch { toast('Armazenamento cheio! Salve um backup e use fotos menores.', 'erro'); }
-  atualizarBadges();
+  catch { toast('Armazenamento cheio. Salve um backup e use fotos menores', 'erro'); }
 }
 // Registra entradas e saídas de estoque
 function mov(p, tipo, qtd, obs) {
@@ -67,18 +88,13 @@ function mov(p, tipo, qtd, obs) {
 const estoqueBaixo = () => db.produtos.filter(p => p.qtd <= p.minimo);
 const parcelasAtrasadas = () => db.vendas.flatMap(v => v.parcelas || []).filter(p => !p.pago && p.venc < hoje());
 
-function atualizarBadges() {
-  const b = estoqueBaixo().length, a = parcelasAtrasadas().length;
-  $('#bProd').hidden = !b; $('#bProd').textContent = b;
-  $('#bCli').hidden  = !a; $('#bCli').textContent  = a;
-}
 
 /* ================= NAVEGAÇÃO ================= */
 const telas = { painel:telaPainel, clientes:telaClientes, produtos:telaProdutos, vitrine:telaVitrine, vendas:telaVendas, caixa:telaCaixa };
 function ir(t) {
   if (!telas[t]) t = 'painel';
   history.replaceState(null, '', '#' + t);   // guarda a tela no endereço: ao atualizar, continua nela
-  document.querySelectorAll('.nav button').forEach(b => b.classList.toggle('ativo', b.dataset.tela === t));
+  document.querySelectorAll('.nav button').forEach(b => { b.classList.toggle('ativo', b.dataset.tela === t); b.toggleAttribute('aria-current', b.dataset.tela === t); if (b.dataset.tela === t) b.setAttribute('aria-current', 'page'); });
   telas[t]();
   window.scrollTo(0, 0);
 }
@@ -87,51 +103,78 @@ document.querySelectorAll('.nav button').forEach(b => b.onclick = () => ir(b.dat
 /* =====================================================
    PAINEL INICIAL
    ===================================================== */
+const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
+const maiuscula = t => t.charAt(0).toUpperCase() + t.slice(1);
+
+// Vendas de cada dia do mês atual (o gráfico do painel)
+function vendasPorDia() {
+  const h = hoje(), [y, m] = h.split('-').map(Number);
+  const dias = new Date(y, m, 0).getDate(), hojeN = +h.slice(8);
+  const lista = Array.from({ length:dias }, (_, i) => ({ dia:i + 1, total:0, qtd:0, futuro:i + 1 > hojeN, hoje:i + 1 === hojeN }));
+  db.vendas.forEach(v => {
+    const d = diaLocal(v.data);
+    if (d.slice(0, 7) === h.slice(0, 7)) { const x = lista[+d.slice(8) - 1]; x.total += v.total; x.qtd++; }
+  });
+  return lista;
+}
+
+function graficoMes() {
+  const dias = vendasPorDia(), max = Math.max(...dias.map(d => d.total), 1);
+  const mesAbrev = new Date().toLocaleDateString('pt-BR', { month:'short' }).replace('.', '');
+  return `
+    <div class="graf" role="img" aria-label="Vendas por dia no mês: ${(() => { const c = dias.filter(d => d.qtd); if (!c.length) return 'nenhuma venda ainda'; const m = c.reduce((a, b) => b.total > a.total ? b : a); return `vendas em ${plural(c.length, 'dia', 'dias')}, melhor dia ${m.dia} com ${brl(m.total)}`; })()}">
+      <div class="graf-barras">${dias.map(d => `
+        <div class="graf-col ${d.hoje ? 'hoje' : ''} ${d.futuro ? 'futuro' : ''}"
+          title="${d.dia} ${mesAbrev}: ${d.qtd ? `${plural(d.qtd, 'venda', 'vendas')} · ${brl(d.total)}` : 'sem vendas'}">
+          <span style="height:${d.total ? Math.max(4, d.total / max * 100) : 0}%"></span></div>`).join('')}
+      </div>
+      <div class="graf-eixo"><span>1 ${mesAbrev}</span><span>15</span><span>${dias.length}</span></div>
+    </div>`;
+}
+
 function telaPainel() {
   const h = hoje(), ini = h.slice(0, 8) + '01';
   const M = dadosPeriodo(ini, h);   // mês atual
   const H = dadosPeriodo(h, h);     // hoje
-  const mes = new Date().toLocaleDateString('pt-BR', { month:'long', year:'numeric' });
-  const hora = new Date().getHours();
-  const saud = hora < 12 ? 'Bom dia' : hora < 18 ? 'Boa tarde' : 'Boa noite';
+  const mes = maiuscula(new Date().toLocaleDateString('pt-BR', { month:'long', year:'numeric' }));
   const baixos = estoqueBaixo().length, atras = parcelasAtrasadas().length;
   const ultimas = db.vendas.slice(-5).reverse();
 
   main.innerHTML = `
-    <div class="fundo-marca"><div class="marca"></div></div>
-    <div class="painel-ini">
-      <header class="topo"><div><h1>${saud}!</h1>
-        <p>${new Date().toLocaleDateString('pt-BR', { weekday:'long', day:'numeric', month:'long' })}</p></div></header>
+    <header class="topo"><div><h1>${mes}</h1>
+      <p>${maiuscula(new Date().toLocaleDateString('pt-BR', { weekday:'long', day:'numeric', month:'long' }))}</p></div></header>
 
-      <div class="hero">
+    <section class="hero">
+      <div class="hero-topo">
         <div>
-          <div class="rot">Vendas em ${mes}</div>
-          <div class="grande">${M.vendas.length}<small>venda(s)</small></div>
+          <div class="rot">Vendas no mês</div>
+          <div class="grande num-tab">${M.vendas.length}<small>${M.vendas.length === 1 ? 'venda' : 'vendas'}</small></div>
         </div>
         <div class="lado">
-          <div><span>Vendido no mês</span><b>${brl(M.fat)}</b></div>
-          <div><span>Entrou no caixa</span><b>${brl(M.entrou)}</b></div>
-          <div><span>Vendas hoje</span><b>${H.vendas.length} · ${brl(H.fat)}</b></div>
+          <div><span>Vendido no mês</span><b class="num-tab">${brl(M.fat)}</b></div>
+          <div><span>Entrou no caixa</span><b class="num-tab">${brl(M.entrou)}</b></div>
+          <div><span>Hoje</span><b class="num-tab">${brl(H.fat)}</b><small>${plural(H.vendas.length, 'venda', 'vendas')}</small></div>
         </div>
       </div>
+      ${graficoMes()}
+    </section>
 
-      <div class="kpis">
-        <div class="kpi atalho" onclick="ir('produtos')"><span>Produtos cadastrados</span><b>${db.produtos.length}</b></div>
-        <div class="kpi atalho" onclick="ir('produtos')"><span>Estoque baixo</span><b style="color:${baixos ? 'var(--erro)' : 'var(--ok)'}">${baixos}</b></div>
-        <div class="kpi atalho" onclick="ir('clientes')"><span>Parcelas atrasadas</span><b style="color:${atras ? 'var(--erro)' : 'var(--ok)'}">${atras}</b></div>
-        <div class="kpi atalho" onclick="ir('clientes')"><span>Carnê a receber</span><b>${brl(M.aReceber)}</b></div>
-      </div>
+    <div class="kpis">
+      <button class="kpi atalho" onclick="ir('produtos')"><span>Produtos cadastrados</span><b>${db.produtos.length}</b></button>
+      <button class="kpi atalho" onclick="ir('produtos')"><span>Estoque baixo</span><b class="${baixos ? 'neg' : ''}">${baixos}</b></button>
+      <button class="kpi atalho" onclick="ir('clientes')"><span>Parcelas atrasadas</span><b class="${atras ? 'neg' : ''}">${atras}</b></button>
+      <button class="kpi atalho" onclick="ir('clientes')"><span>Carnê a receber</span><b>${brl(M.aReceber)}</b></button>
+    </div>
 
-      <section class="painel">
-        <h2>Últimas vendas</h2>
-        ${ultimas.length ? ultimas.map(v => `
-          <div class="vitem">
-            <div><b>${esc(v.cliente) || 'Cliente não informado'}</b>
-              <div class="meta">${fmtDataHora(v.data)} · ${v.itens.map(i => `${i.qtd}× ${esc(i.nome)}`).join(', ')}</div></div>
-            <div class="val"><b>${brl(v.total)}</b><span class="pill ${v.pagamento}">${PAGTOS[v.pagamento]}</span></div>
-          </div>`).join('') : '<p class="custo">Nenhuma venda ainda. Vá em <b>Vendas</b> para lançar a primeira.</p>'}
-      </section>
-    </div>`;
+    <section class="painel">
+      <h2>Últimas vendas</h2>
+      ${ultimas.length ? ultimas.map(v => `
+        <div class="vitem">
+          <div><b>${esc(v.cliente) || 'Cliente não informado'}</b>
+            <div class="meta">${fmtDataHora(v.data)} · ${v.itens.map(i => `${i.qtd}× ${esc(i.nome)}`).join(', ')}</div></div>
+          <div class="val"><b>${brl(v.total)}</b><span class="pill ${v.pagamento}">${PAGTOS[v.pagamento]}</span></div>
+        </div>`).join('') : '<p class="custo">Nenhuma venda ainda. Vá em <b>Vendas</b> para lançar a primeira.</p>'}
+    </section>`;
 }
 
 /* =====================================================
@@ -140,9 +183,9 @@ function telaPainel() {
 function telaProdutos() {
   main.innerHTML = `
     <header class="topo">
-      <div><h1>Produtos</h1><p>${db.produtos.length} produto(s) cadastrado(s)</p></div>
+      <div><h1>Produtos</h1><p>${plural(db.produtos.length, 'produto cadastrado', 'produtos cadastrados')}</p></div>
       <div class="acoes">
-        <input id="busca" class="busca" type="search" placeholder="Buscar produto...">
+        <input id="busca" class="busca" type="search" placeholder="Buscar produto" aria-label="Buscar produto">
         <button class="btn" onclick="formProduto()">+ Novo produto</button>
       </div>
     </header>
@@ -163,14 +206,14 @@ function cardProduto(p) {
   return `
   <div class="card ${baixo ? 'baixo' : ''}">
     <div class="img">
-      ${p.img ? `<img src="${esc(p.img)}" alt="">` : 'Sem foto'}
-      ${baixo ? `<span class="tag">${p.qtd === 0 ? 'ESGOTADO' : 'ESTOQUE BAIXO'}</span>` : ''}
+      ${p.img ? `<img src="${esc(p.img)}" alt="">` : `<span class="sem-foto">${ico('produtos')}<small>Sem foto</small></span>`}
+      ${baixo ? `<span class="tag">${p.qtd === 0 ? 'Esgotado' : 'Estoque baixo'}</span>` : ''}
     </div>
     <div class="info">
-      <h3>${esc(p.nome)}</h3>
+      <h2>${esc(p.nome)}</h2>
       <p class="desc">${esc(p.descricao) || '&nbsp;'}</p>
-      <div class="precos"><span class="venda">${brl(p.venda)}</span><span class="custo">custo ${brl(p.custo)}</span></div>
-      <div class="estoque">Estoque: <b>${p.qtd}</b> un. <span class="custo">(mín. ${p.minimo})</span></div>
+      <div class="precos"><span class="venda">${brl(p.venda)}</span><span class="custo">Custo ${brl(p.custo)}</span></div>
+      <div class="estoque">Estoque <b>${p.qtd}</b> un. <span class="custo">· mínimo ${p.minimo}</span></div>
       <div class="cbtns">
         <button onclick="entradaEstoque('${p.id}')">+ Entrada</button>
         <button onclick="formProduto('${p.id}')">Editar</button>
@@ -187,25 +230,23 @@ function formProduto(id) {
   modal(`
     <h2>${id ? 'Editar produto' : 'Novo produto'}</h2>
     <form id="fp">
-      <label class="upload"><span id="prev">${p.img ? `<img src="${esc(p.img)}">` : ico('foto') + ' Clique para adicionar a foto'}</span>
-        <input type="file" accept="image/*" id="fimg" hidden></label>
-      <label>Nome do produto<input name="nome" required value="${esc(p.nome)}" placeholder="Ex: Camisa polo azul M"></label>
-      <label>Descrição<textarea name="descricao" rows="2" placeholder="Detalhes, tamanho, cor...">${esc(p.descricao)}</textarea></label>
-      <div class="linha">
+      <div class="grade4">
+        <label class="upload"><span id="prev">${p.img ? `<img src="${esc(p.img)}" alt="Foto do produto">` : ico('foto') + ' Adicionar foto'}</span>
+          <input type="file" accept="image/*" id="fimg" class="sr" aria-label="Foto do produto"></label>
+        <label class="c3">Nome do produto<input name="nome" required value="${esc(p.nome)}" placeholder="Ex: Camisa polo azul M"></label>
+        <label class="c3">Descrição<textarea name="descricao" rows="2" placeholder="Detalhes, tamanho e cor">${esc(p.descricao)}</textarea></label>
         <label>Quantidade<input name="qtd" type="number" min="0" required value="${p.qtd}"></label>
         <label>Avisar quando chegar a<input name="minimo" type="number" min="0" required value="${p.minimo}"></label>
-      </div>
-      <div class="linha">
         <label>Valor de custo (R$)<input name="custo" type="number" step="0.01" min="0" required value="${p.custo}"></label>
         <label>Valor de venda (R$)<input name="venda" type="number" step="0.01" min="0" required value="${p.venda}"></label>
       </div>
-      <div class="mbtns"><button type="button" class="sec" onclick="fecharModal()">Cancelar</button><button class="btn">Salvar</button></div>
-    </form>`);
+      <div class="mbtns"><button type="button" class="sec" onclick="fecharModal()">Cancelar</button><button class="btn">Salvar produto</button></div>
+    </form>`, 'larga');
 
   $('#fimg').onchange = async e => {
     const f = e.target.files[0]; if (!f) return;
     imgTemp = await reduzirImagem(f);
-    $('#prev').innerHTML = `<img src="${imgTemp}">`;
+    $('#prev').innerHTML = `<img src="${imgTemp}" alt="Foto do produto">`;
   };
 
   $('#fp').onsubmit = e => {
@@ -251,7 +292,7 @@ function entradaEstoque(id) {
   const p = db.produtos.find(x => x.id === id);
   modal(`
     <h2>Entrada de estoque</h2>
-    <p style="margin-bottom:14px">${esc(p.nome)} — estoque atual: <b>${p.qtd}</b></p>
+    <p class="m-intro">${esc(p.nome)} — estoque atual: <b>${p.qtd}</b></p>
     <form id="fe">
       <label>Quantidade recebida<input name="q" type="number" min="1" required autofocus></label>
       <label>Observação<input name="obs" placeholder="Ex: fornecedor, nota fiscal"></label>
@@ -318,8 +359,8 @@ function telaVendas() {
         </div>
 
         <label>Valor da compra (R$)
-          <input name="total" id="total" class="valor-grande" type="number" step="0.01" min="0.01"></label>
-        <p class="custo" id="descInfo">Calculado pelos produtos. Pode alterar para dar desconto.</p>
+          <input name="total" id="total" class="valor-grande" type="number" step="0.01" min="0.01" aria-describedby="descInfo"></label>
+        <p class="custo" id="descInfo" aria-live="polite">Calculado pelos produtos. Pode alterar para dar desconto.</p>
 
         <button class="btn grande">${ico('ok')} Finalizar venda</button>
       </section>
@@ -346,7 +387,7 @@ function renderCliVenda() {
       <div class="cli-sel">
         <div class="avatar">${esc(c.nome[0].toUpperCase())}</div>
         <div class="nome"><b>${esc(c.nome)}</b>
-          <small>CPF ${esc(c.cpf) || '—'} · Nº Polícia ${esc(c.policia) || '—'} · ${esc(c.telefone) || 'sem telefone'}</small>
+          <small>CPF <span class="id">${esc(c.cpf) || '—'}</span> · Nº Polícia <span class="id">${esc(c.policia) || '—'}</span> · ${esc(c.telefone) || 'sem telefone'}</small>
           ${cadastroIncompleto(c) ? `<small class="aviso-inc">${ico('alerta')} Cadastro incompleto — <a href="#" onclick="event.preventDefault();formCliente('${c.id}', x => { cliSel = x.id; renderCliVenda(); })">completar agora</a></small>` : ''}
         </div>
         <button type="button" class="sec" onclick="cliSel=null;renderCliVenda();$('#bcli').focus()">Trocar</button>
@@ -356,17 +397,17 @@ function renderCliVenda() {
   $('#cliBox').innerHTML = `
     <div class="linha">
       <label>Buscar cliente cadastrado
-        <input id="bcli" class="busca" type="search" autocomplete="off" placeholder="Digite o nome, CPF ou nº de polícia..."></label>
+        <input id="bcli" class="busca" type="search" autocomplete="off" placeholder="Nome, CPF ou nº de polícia"></label>
       <button type="button" class="sec" id="novoCli">+ Novo cliente</button>
     </div>
-    <div id="sugCli" class="sug"></div>`;
+    <div id="sugCli" class="sug" aria-live="polite"></div>`;
   const escolher = c => { cliSel = c.id; renderCliVenda(); };
   const mostrar = () => {
     const q = $('#bcli').value, achados = buscarClientes(q).slice(0, 8);
     $('#sugCli').innerHTML = !q.trim() ? '' : achados.length
       ? achados.map(c => `<button type="button" class="sug-item" data-id="${c.id}">
           <span class="avatar">${esc(c.nome[0].toUpperCase())}</span>
-          <span><b>${esc(c.nome)}</b><small>CPF ${esc(c.cpf) || '—'} · Nº Polícia ${esc(c.policia) || '—'}</small></span></button>`).join('')
+          <span><b>${esc(c.nome)}</b><small>CPF <span class="id">${esc(c.cpf) || '—'}</span> · Nº Polícia <span class="id">${esc(c.policia) || '—'}</span></small></span></button>`).join('')
       : `<p class="custo sug-vazio">Nenhum cliente encontrado. <button type="button" class="link-acc" id="cadQ">Cadastrar "${esc(q.trim())}"</button></p>`;
     $('#sugCli').querySelectorAll('.sug-item').forEach(b => b.onclick = () => escolher(db.clientes.find(x => x.id === b.dataset.id)));
     if ($('#cadQ')) $('#cadQ').onclick = () => formCliente(null, escolher, /\d/.test(q) ? '' : q.trim());
@@ -403,10 +444,10 @@ function renderCarrinho() {
     <table>
       <tr><th>Produto</th><th>Qtd</th><th>Preço</th><th>Subtotal</th><th></th></tr>
       ${carrinho.map((i, n) => `<tr><td>${esc(i.nome)}</td><td>${i.qtd}</td><td>${brl(i.preco)}</td><td>${brl(i.qtd * i.preco)}</td>
-        <td><button type="button" class="rm" onclick="carrinho.splice(${n},1);renderCarrinho()">×</button></td></tr>`).join('')}
+        <td><button type="button" class="rm" aria-label="Remover ${esc(i.nome)}" onclick="carrinho.splice(${n},1);renderCarrinho()">${ico('fechar')}</button></td></tr>`).join('')}
     </table>
     <div class="total-linha"><span>Total dos produtos</span><span>${brl(soma)}</span></div>`
-    : '<p class="custo" style="padding:4px 0 6px">Nenhum produto adicionado.</p>';
+    : '<p class="custo carr-vazio">Nenhum produto adicionado.</p>';
   $('#total').value = soma ? soma.toFixed(2) : '';
   infoDesconto();
 }
@@ -504,7 +545,7 @@ function pdfComprovante(v) {
     v.parcelas.map(p => [`${p.n}/${v.parcelas.length}`, fmtDia(p.venc), brl(p.valor)]), { columnStyles:{ 2:{ halign:'right' } } });
 
   doc.setFontSize(9); doc.setTextColor(100);
-  doc.text('Obrigado pela preferência!', doc.internal.pageSize.getWidth() / 2, doc.lastAutoTable.finalY + 12, { align:'center' });
+  doc.text('Obrigado pela preferência', doc.internal.pageSize.getWidth() / 2, doc.lastAutoTable.finalY + 12, { align:'center' });
   return doc;
 }
 
@@ -613,30 +654,30 @@ function telaCaixa() {
       </div>
     </header>
 
-    <div class="kpis">
+    <div class="kpis kpis-caixa">
       <div class="kpi destaque"><span>Entrou no caixa</span><b>${brl(D.entrou)}</b></div>
       <div class="kpi"><span>Vendido (faturamento)</span><b>${brl(D.fat)}</b></div>
-      <div class="kpi"><span>Lucro bruto</span><b style="color:var(--ok)">${brl(D.lucro)}</b></div>
+      <div class="kpi"><span>Lucro bruto</span><b>${brl(D.lucro)}</b></div>
       <div class="kpi"><span>Vendas</span><b>${D.vendas.length}</b></div>
       <div class="kpi"><span>Ticket médio</span><b>${brl(D.vendas.length ? D.fat / D.vendas.length : 0)}</b></div>
-      <div class="kpi"><span>Carnê a receber (total)</span><b style="color:var(--alerta)">${brl(D.aReceber)}</b></div>
+      <div class="kpi"><span>Carnê a receber (total)</span><b>${brl(D.aReceber)}</b></div>
     </div>
 
     <div class="grid2">
       <section class="painel">
-        <h2>${ico('dinheiro')} Entradas no caixa</h2>
+        <h2>Entradas no caixa</h2>
         <table>
           <tr><th>Forma</th><th>Vendas à vista</th><th>Parcelas de carnê</th><th>Total</th></tr>
           ${D.caixa.map(c => `<tr><td>${c.nome}</td><td>${brl(c.avista)}</td><td>${brl(c.carne)}</td><td><b>${brl(c.total)}</b></td></tr>`).join('')}
           <tr><td><b>Total</b></td><td><b>${brl(D.entrou - D.recebidoCarne)}</b></td><td><b>${brl(D.recebidoCarne)}</b></td><td><b>${brl(D.entrou)}</b></td></tr>
         </table>
-        <p class="custo" style="margin-top:10px">Vendas no carnê não entram aqui na hora: cada parcela entra no dia em que é paga.</p>
+        <p class="custo nota">Vendas no carnê não entram aqui na hora: cada parcela entra no dia em que é paga.</p>
       </section>
       <section class="painel">
-        <h2>${ico('vendas')} Vendas por forma de pagamento</h2>
+        <h2>Vendas por forma de pagamento</h2>
         ${D.porPag.map(p => `
-          <div class="barra">
-            <span>${p.nome}<small>${p.qtd} venda(s)</small></span>
+          <div class="barra ${p.total && p.total === Math.max(...D.porPag.map(x => x.total)) ? 'lider' : ''}">
+            <span>${p.nome}<small>${plural(p.qtd, 'venda', 'vendas')}</small></span>
             <div class="trilho"><div class="enche" style="width:${D.fat ? p.total / D.fat * 100 : 0}%"></div></div>
             <span class="v">${brl(p.total)}</span>
           </div>`).join('')}
@@ -646,7 +687,7 @@ function telaCaixa() {
     <div class="grid2">
       <section class="painel">
         <h2>Parcelas de carnê recebidas</h2>
-        ${D.recebimentos.length ? `<div class="listaScroll" style="max-height:300px"><table>
+        ${D.recebimentos.length ? `<div class="listaScroll curta"><table>
           <tr><th>Data</th><th>Cliente</th><th>Parcela</th><th>Forma</th><th>Valor</th></tr>
           ${D.recebimentos.map(p => `<tr><td>${fmtDataHora(p.dataPgto)}</td><td>${esc(p.cliente)}</td><td>${p.n}/${p.de}</td>
             <td>${PAGTOS[p.forma]}</td><td>${brl(p.valor)}</td></tr>`).join('')}
@@ -657,7 +698,7 @@ function telaCaixa() {
         ${D.top.length ? `<table><tr><th>Produto</th><th>Qtd</th><th>Total</th></tr>
           ${D.top.map(t => `<tr><td>${esc(t.nome)}</td><td>${t.qtd}</td><td>${brl(t.total)}</td></tr>`).join('')}</table>`
           : '<p class="custo">Sem vendas no período.</p>'}
-        <h2 style="margin-top:22px">${ico('alerta')} Estoque baixo</h2>
+        <h2 class="h2-sep">Estoque baixo</h2>
         ${baixos.length ? `<table><tr><th>Produto</th><th>Estoque</th><th>Mínimo</th></tr>
           ${baixos.map(p => `<tr><td>${esc(p.nome)}</td><td class="sai">${p.qtd}</td><td>${p.minimo}</td></tr>`).join('')}</table>`
           : '<p class="custo">Tudo certo com o estoque.</p>'}
@@ -666,7 +707,7 @@ function telaCaixa() {
 
     <section class="painel">
       <h2>Entradas e saídas de estoque</h2>
-      ${D.movs.length ? `<div class="listaScroll" style="max-height:360px"><table>
+      ${D.movs.length ? `<div class="listaScroll media"><table>
         <tr><th>Data</th><th>Produto</th><th>Tipo</th><th>Qtd</th><th>Obs.</th></tr>
         ${D.movs.map(m => `<tr><td>${fmtDataHora(m.data)}</td><td>${esc(m.nome)}</td>
           <td class="${m.tipo === 'entrada' ? 'ent' : 'sai'}">${m.tipo === 'entrada' ? ico('sobe') + ' Entrada' : ico('desce') + ' Saída'}</td>
@@ -692,7 +733,7 @@ function setPeriodo(t) {
 }
 
 function gerarPDF() {
-  if (!window.jspdf) { toast('Gerador de PDF indisponível offline — use "Salvar como PDF" na impressão', 'alerta'); return window.print(); }
+  if (!window.jspdf) { toast('Sem internet, o gerador de PDF não carregou. Use "Salvar como PDF" na impressão', 'alerta'); return window.print(); }
   const D = dadosPeriodo();
   const doc = new window.jspdf.jsPDF();
   const cor = [22, 19, 15];
@@ -769,10 +810,10 @@ let soEmAberto = false;
 function telaClientes() {
   main.innerHTML = `
     <header class="topo">
-      <div><h1>Clientes</h1><p>${db.clientes.length} cliente(s) cadastrado(s)</p></div>
+      <div><h1>Clientes</h1><p>${plural(db.clientes.length, 'cliente cadastrado', 'clientes cadastrados')}</p></div>
       <div class="acoes">
         <label class="chip"><input type="checkbox" id="soAb" ${soEmAberto ? 'checked' : ''}><span>Só com saldo em aberto</span></label>
-        <input id="bc" class="busca" type="search" placeholder="Nome, CPF ou nº de polícia...">
+        <input id="bc" class="busca" type="search" placeholder="Nome, CPF ou nº de polícia" aria-label="Buscar cliente por nome, CPF ou nº de polícia">
         <button class="sec" onclick="pdfClientes()">${ico('pdf')} Lista em PDF</button>
         <button class="btn" onclick="formCliente()">+ Novo cliente</button>
       </div>
@@ -797,7 +838,7 @@ function compraHTML(v) {
   return `
   <div class="compra">
     <div class="compra-topo">
-      <div><b>${fmtDataHora(v.data)}</b> — ${brl(v.total)}
+      <div><b>${fmtDataHora(v.data)}</b> — ${brl(v.total)} <span class="id custo">Nº ${v.id.toUpperCase()}</span>
         <span class="pill ${v.pagamento}">${PAGTOS[v.pagamento]}${v.parcelas ? ` ${v.parcelas.length}x` : ''}</span>
         <div class="custo">${v.itens.map(i => `${i.qtd}× ${esc(i.nome)}`).join(', ')}</div></div>
       <div class="compra-acoes">
@@ -819,24 +860,26 @@ function compraHTML(v) {
   </div>`;
 }
 
+function alternarCliente(el) { el.setAttribute('aria-expanded', el.parentElement.classList.toggle('aberto')); }
+
 function renderClientes(filtro) {
   if (!$('#listaC')) return;
   const abertos = new Set([...document.querySelectorAll('.cli.aberto')].map(e => e.dataset.k));
   const lista = dadosClientes().filter(x => combina(x.c, filtro) && (!soEmAberto || x.saldo > 0));
   $('#listaC').innerHTML = lista.length ? lista.map(({ c, vendas, saldo, atrasadas }) => `
     <div class="cli ${abertos.has(c.id) ? 'aberto' : ''}" data-k="${c.id}">
-      <div class="cli-topo" onclick="this.parentElement.classList.toggle('aberto')">
+      <div class="cli-topo" role="button" tabindex="0" aria-expanded="${abertos.has(c.id)}" aria-controls="cc-${c.id}" onclick="alternarCliente(this)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();alternarCliente(this)}">
         <div class="avatar">${esc(c.nome[0].toUpperCase())}</div>
         <div class="nome"><b>${esc(c.nome)}</b>
-          <small>CPF ${esc(c.cpf) || '—'} · Nº Polícia ${esc(c.policia) || '—'} · ${vendas.length} compra(s)</small></div>
+          <small>CPF <span class="id">${esc(c.cpf) || '—'}</span> · Nº Polícia <span class="id">${esc(c.policia) || '—'}</span> · ${plural(vendas.length, 'compra', 'compras')}</small></div>
         ${cadastroIncompleto(c) ? '<span class="st incompleto">Cadastro incompleto</span>' : ''}
-        ${atrasadas ? `<span class="st atrasado">${atrasadas} atrasada(s)</span>` : ''}
-        <div class="saldo"><small class="custo">Saldo devedor</small><b style="color:${saldo > 0 ? 'var(--erro)' : 'var(--ok)'}">${brl(saldo)}</b></div>
+        ${atrasadas ? `<span class="st atrasado">${plural(atrasadas, 'parcela atrasada', 'parcelas atrasadas')}</span>` : ''}
+        <div class="saldo"><small class="custo">Saldo devedor</small><b class="${saldo > 0 ? 'neg' : 'zero'}">${brl(saldo)}</b></div>
       </div>
-      <div class="cli-corpo">
+      <div class="cli-corpo" id="cc-${c.id}">
         <div class="dados-cli">
-          <div><small>CPF</small>${esc(c.cpf) || '—'}</div>
-          <div><small>Nº de Polícia</small>${esc(c.policia) || '—'}</div>
+          <div><small>CPF</small><span class="id">${esc(c.cpf) || '—'}</span></div>
+          <div><small>Nº de Polícia</small><span class="id">${esc(c.policia) || '—'}</span></div>
           <div><small>Telefone</small>${esc(c.telefone) || '—'}</div>
           <div class="largo"><small>Endereço</small>${esc(enderecoCompleto(c))}</div>
         </div>
@@ -844,7 +887,7 @@ function renderClientes(filtro) {
           <button class="bmini" onclick="formCliente('${c.id}')">Editar cadastro</button>
           <button class="bmini del" onclick="excluirCliente('${c.id}')">Excluir cliente</button>
         </div>
-        <h3 class="sub">Compras</h3>
+        <h2 class="sub">Compras</h2>
         ${vendas.length ? vendas.slice().reverse().map(compraHTML).join('') : '<p class="custo">Nenhuma compra ainda.</p>'}
       </div>
     </div>`).join('')
@@ -857,21 +900,19 @@ function formCliente(id, aoSalvar, nomeIni = '') {
   modal(`
     <h2>${id ? 'Editar cliente' : 'Novo cliente'}</h2>
     <form id="fc">
-      <label>Nome completo<input name="nome" required value="${esc(c.nome)}" placeholder="Nome e sobrenome"></label>
-      <div class="linha">
+      <div class="grade4">
+        <label class="c2">Nome completo<input name="nome" required value="${esc(c.nome)}" placeholder="Nome e sobrenome"></label>
         <label>CPF<input name="cpf" required inputmode="numeric" value="${esc(c.cpf)}" placeholder="000.000.000-00"></label>
         <label>Nº de Polícia<input name="policia" required value="${esc(c.policia)}"></label>
+        <label>Telefone<input name="telefone" required inputmode="tel" value="${esc(c.telefone)}" placeholder="(34) 99999-9999"></label>
+        <label>CEP<input name="cep" required inputmode="numeric" value="${esc(c.cep)}" placeholder="00000-000" aria-describedby="cepInfo"></label>
+        <label class="c2">Cidade / UF<input name="cidade" value="${esc(c.cidade)}"></label>
+        <label class="c3">Endereço<input name="endereco" required value="${esc(c.endereco)}" placeholder="Rua, número, complemento"></label>
+        <label>Bairro<input name="bairro" value="${esc(c.bairro)}"></label>
       </div>
-      <label>Telefone<input name="telefone" required inputmode="tel" value="${esc(c.telefone)}" placeholder="(34) 99999-9999"></label>
-      <div class="linha">
-        <label class="m">CEP<input name="cep" required inputmode="numeric" value="${esc(c.cep)}" placeholder="00000-000"></label>
-        <label>Cidade / UF<input name="cidade" value="${esc(c.cidade)}"></label>
-      </div>
-      <label>Endereço<input name="endereco" required value="${esc(c.endereco)}" placeholder="Rua, número, complemento"></label>
-      <label>Bairro<input name="bairro" value="${esc(c.bairro)}"></label>
-      <p class="custo" id="cepInfo"></p>
+      <p class="custo" id="cepInfo" aria-live="polite"></p>
       <div class="mbtns"><button type="button" class="sec" onclick="fecharModal()">Cancelar</button><button class="btn">Salvar cliente</button></div>
-    </form>`);
+    </form>`, 'larga');
   const f = $('#fc');
   ['cpf', 'telefone', 'cep'].forEach(n => f[n].oninput = () => { f[n].value = mascara(f[n].value, n); if (n === 'cep') buscarCep(f); });
   f.nome.focus();
@@ -879,7 +920,7 @@ function formCliente(id, aoSalvar, nomeIni = '') {
   f.onsubmit = e => {
     e.preventDefault();
     const d = Object.fromEntries([...new FormData(f)].map(([k, v]) => [k, v.trim().replace(/\s+/g, ' ')]));
-    const erro = (msg, campo) => { toast(msg, 'erro'); f[campo].focus(); };
+    const erro = (msg, campo) => { toast(msg, 'erro'); f[campo].setAttribute('aria-invalid', 'true'); f[campo].addEventListener('input', () => f[campo].removeAttribute('aria-invalid'), { once:true }); f[campo].focus(); };
     if (d.nome.split(' ').length < 2) return erro('Digite o nome completo (nome e sobrenome)', 'nome');
     if (!cpfValido(d.cpf)) return erro('CPF inválido. Confira os números.', 'cpf');
     const outro = db.clientes.find(x => x.id !== id && soDig(x.cpf) === soDig(d.cpf));
@@ -918,7 +959,7 @@ async function buscarCep(f) {
 function excluirCliente(id) {
   const c = db.clientes.find(x => x.id === id);
   const n = db.vendas.filter(v => v.clienteId === id).length;
-  if (n) return toast(`${c.nome} tem ${n} compra(s) registrada(s). Para excluir, cancele as compras antes.`, 'erro');
+  if (n) return toast(`${c.nome} tem ${plural(n, 'compra registrada', 'compras registradas')}. Para excluir, cancele as compras antes`, 'erro');
   if (!confirm(`Excluir o cadastro de ${c.nome}?`)) return;
   db.clientes = db.clientes.filter(x => x.id !== id);
   salvar(); toast('Cliente excluído'); telaClientes();
@@ -951,7 +992,7 @@ function pagarParcela(vendaId, n) {
   }
   modal(`
     <h2>Receber parcela</h2>
-    <p style="margin-bottom:14px">${esc(v.cliente)} — parcela <b>${n}/${v.parcelas.length}</b> de <b>${brl(p.valor)}</b> (venc. ${fmtDia(p.venc)})</p>
+    <p class="m-intro">${esc(v.cliente)} — parcela <b>${n}/${v.parcelas.length}</b> de <b>${brl(p.valor)}</b> (venc. ${fmtDia(p.venc)})</p>
     <form id="frec">
       <div class="lbl">Como o cliente pagou?</div>
       <div class="pagtos">${FORMAS_CAIXA.map((k, i) =>
@@ -991,13 +1032,13 @@ function configuracoes() {
 /* ================= LIMPAR SISTEMA ================= */
 function limparSistema() {
   modal(`
-    <h2 style="color:var(--erro)">${ico('alerta')} Você quer mesmo apagar todo o sistema?</h2>
+    <h2 class="h2-perigo">${ico('alerta')} Você quer mesmo apagar todo o sistema?</h2>
     <div class="aviso-del">
-      Serão apagados <b>${db.produtos.length}</b> produto(s), <b>${db.vendas.length}</b> venda(s),
-      <b>${db.clientes.length}</b> cliente(s) cadastrado(s) e o histórico de estoque.<br><b>Essa ação não pode ser desfeita.</b>
+      Serão apagados <b>${plural(db.produtos.length, 'produto', 'produtos')}</b>, <b>${plural(db.vendas.length, 'venda', 'vendas')}</b>,
+      <b>${plural(db.clientes.length, 'cliente', 'clientes')}</b> e o histórico de estoque.<br><b>Essa ação não pode ser desfeita.</b>
     </div>
-    <p class="custo" style="margin-bottom:14px">Dica: salve um backup antes, assim dá para recuperar depois.</p>
-    <div class="mbtns" style="flex-wrap:wrap">
+    <p class="custo m-intro">Dica: salve um backup antes, assim dá para recuperar depois.</p>
+    <div class="mbtns quebra">
       <button class="sec" onclick="exportarBackup()">${ico('baixar')} Salvar backup antes</button>
       <button class="sec" onclick="fecharModal()">Cancelar</button>
       <button class="btn-perigo" onclick="confirmarLimpeza()">Sim, apagar tudo</button>
@@ -1034,8 +1075,7 @@ $('#fileBackup').onchange = e => {
 document.documentElement.style.setProperty('--marca', `url(${MARCA})`);
 document.querySelectorAll('[data-i]').forEach(e => e.innerHTML = ico(e.dataset.i));
 if (migrarClientes()) salvar();
-atualizarBadges();
 ir(location.hash.slice(1));   // abre na tela em que estava (ou no painel)
 const nb = estoqueBaixo().length, na = parcelasAtrasadas().length;
-if (nb) toast(`${nb} produto(s) com estoque baixo`, 'alerta');
-if (na) toast(`${na} parcela(s) de carnê atrasada(s)`, 'alerta');
+if (nb) toast(`${plural(nb, 'produto', 'produtos')} com estoque baixo`, 'alerta');
+if (na) toast(na === 1 ? '1 parcela de carnê atrasada' : `${na} parcelas de carnê atrasadas`, 'alerta');
