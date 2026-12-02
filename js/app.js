@@ -143,6 +143,11 @@ function telaPainel() {
   main.innerHTML = `
     <header class="topo"><div><h1>${mes}</h1>
       <p>${maiuscula(new Date().toLocaleDateString('pt-BR', { weekday:'long', day:'numeric', month:'long' }))}</p></div></header>
+    ${!db.produtos.length && !db.vendas.length && !db.clientes.length ? `
+    <div class="exemplo">
+      <p>O sistema está vazio. Carregue uma loja de exemplo para ver o painel, o caixa e os carnês funcionando.</p>
+      <button class="btn" onclick="carregarExemplo()">Carregar dados de exemplo</button>
+    </div>` : ''}
 
     <section class="hero">
       <div class="hero-topo">
@@ -1023,10 +1028,103 @@ function configuracoes() {
         <span><b>Salvar backup</b><small>Baixa um arquivo com todos os dados do sistema</small></span></button>
       <button class="cfg-item" onclick="fecharModal();$('#fileBackup').click()">${ico('enviar')}
         <span><b>Restaurar backup</b><small>Volta os dados a partir de um arquivo de backup</small></span></button>
+      <button class="cfg-item" onclick="carregarExemplo()">${ico('painel')}
+        <span><b>Carregar dados de exemplo</b><small>Preenche o sistema com produtos, clientes e vendas fictícios</small></span></button>
       <button class="cfg-item perigo" onclick="limparSistema()">${ico('lixo')}
         <span><b>Limpar sistema</b><small>Apaga todos os dados. Não pode ser desfeito</small></span></button>
     </div>
     <div class="mbtns"><button class="sec" onclick="fecharModal()">Fechar</button></div>`);
+}
+
+/* ================= DADOS DE EXEMPLO ================= */
+// Preenche o sistema com uma loja fictícia para demonstração (produtos, clientes militares, vendas e carnês).
+// As datas são calculadas a partir de hoje, então o Painel sempre mostra o mês atual com movimento.
+function dadosExemplo() {
+  const agora = new Date(), diaMes = agora.getDate();
+  const atras = (dias, hora) => { const d = new Date(agora); d.setDate(d.getDate() - dias); d.setHours(hora, (dias * 17) % 60, 0, 0); return d.toISOString(); };
+  const diaMais = (iso, dias) => { const d = new Date(iso); d.setDate(d.getDate() + dias); return diaLocal(d); };
+
+  const produtos = [
+    ['Gandola camuflada multicam', 'Rip-stop, tamanhos P ao GG', 20, 4, 95, 189.9],
+    ['Calça tática rip-stop', 'Bolsos laterais, cor coyote', 16, 4, 70, 149.9],
+    ['Coturno tático cano alto', 'Couro com solado antiderrapante', 10, 3, 180, 349],
+    ['Camiseta operacional', 'Algodão, verde-oliva', 30, 6, 22, 49.9],
+    ['Tarjeta de nome bordada', 'Linha preta em fundo verde-oliva, com velcro', 60, 10, 8, 25],
+    ['Cinto tático', 'Nylon com fivela de engate rápido', 12, 3, 35, 79.9],
+    ['Boné operacional', 'Ajuste por velcro', 5, 3, 25, 59.9],
+    ['Luva tática meio dedo', 'Palma reforçada', 8, 2, 30, 69.9],
+  ].map(([nome, descricao, qtd, minimo, custo, venda]) => ({ id:uid(), nome, descricao, qtd, minimo, custo, venda, img:null }));
+
+  const clientes = [
+    ['Rafael Moreira Lima', '111.222.333-96', '152341-7', '(34) 99900-0101', '38400-100', 'Rua das Acácias, 120', 'Centro', 'Uberlândia / MG'],
+    ['Juliana Castro Alves', '222.333.444-05', '160872-3', '(34) 99900-0102', '38405-024', 'Avenida Rondon Pacheco, 845', 'Tibery', 'Uberlândia / MG'],
+    ['Marcos Vinícius Rocha', '333.444.555-14', '148209-1', '(34) 99900-0103', '38408-200', 'Rua Goiás, 77', 'Brasil', 'Uberlândia / MG'],
+    ['Thiago Henrique Souza', '444.555.666-23', '171450-9', '(34) 99900-0104', '38440-000', 'Rua Minas Gerais, 310', 'Centro', 'Araguari / MG'],
+    ['Patrícia Mendes Costa', '555.666.777-32', '139984-5', '(34) 99900-0105', '38411-118', 'Rua Platina, 56', 'Santa Mônica', 'Uberlândia / MG'],
+    ['Eduardo Ramos Pereira', '666.777.888-41', '165327-2', '(34) 99900-0106', '38702-000', 'Rua Tiradentes, 1.204', 'Centro', 'Patos de Minas / MG'],
+  ].map(([nome, cpf, policia, telefone, cep, endereco, bairro, cidade]) =>
+    ({ id:uid(), nome, cpf, policia, telefone, cep, endereco, bairro, cidade, criado:atras(60, 9) }));
+
+  // Estoque inicial
+  const movimentos = produtos.map(p => ({ id:uid(), data:atras(60, 8), produtoId:p.id, nome:p.nome, tipo:'entrada', qtd:p.qtd, obs:'Cadastro inicial' }));
+
+  // 6 vendas no mês atual (espalhadas do dia 1 até hoje) e 6 no mês anterior
+  const noMes = [0, 1, 2, 3, 4, 5].map(i => Math.round(i * (diaMes - 1) / 5));
+  const antes = [2, 5, 9, 13, 18, 24].map(n => diaMes + n);
+  const roteiro = [
+    [0, [[0, 1], [4, 2]], 'pix'], [1, [[2, 1]], 'credito'], [2, [[3, 3]], 'dinheiro'],
+    [3, [[6, 2], [7, 1]], 'debito'], [4, [[1, 1], [5, 1]], 'pix'], [5, [[4, 3]], 'dinheiro'],
+    [1, [[0, 2]], 'credito'], [0, [[3, 2], [6, 1]], 'pix'], [2, [[7, 1], [5, 1]], 'debito'],
+    [3, [[4, 4], [3, 1]], 'dinheiro'], [4, [[2, 1], [0, 1]], 'carne', 2], [5, [[1, 2], [2, 1]], 'carne', 3],
+  ];
+  const dias = [...noMes, ...antes];
+  const vendas = roteiro.map(([ci, itens, pagamento, nparc], k) => {
+    const c = clientes[ci], data = atras(dias[k], 9 + (k * 3) % 9);
+    const lista = itens.map(([pi, qtd]) => { const p = produtos[pi]; return { produtoId:p.id, nome:p.nome, qtd, preco:p.venda, custo:p.custo }; });
+    const total = Math.round(lista.reduce((s, i) => s + i.preco * i.qtd, 0) * 100) / 100;
+    const venda = { id:uid(), data, clienteId:c.id, cliente:c.nome, itens:lista, total, pagamento };
+    if (nparc) {
+      const cent = Math.round(total * 100), base = Math.floor(cent / nparc);
+      const primeira = diaMais(data, nparc === 2 ? 10 : 15);   // o carnê de 3x fica com a 1ª parcela atrasada
+      venda.parcelas = Array.from({ length:nparc }, (_, n) => ({
+        n: n + 1, valor: (n === nparc - 1 ? cent - base * (nparc - 1) : base) / 100,
+        venc: addMes(primeira, n), pago: false, dataPgto: null,
+      }));
+      if (nparc === 2) Object.assign(venda.parcelas[0], { pago:true, dataPgto:new Date(primeira + 'T15:00:00').toISOString(), forma:'pix' });
+    }
+    lista.forEach(i => {
+      const p = produtos.find(x => x.id === i.produtoId);
+      p.qtd -= i.qtd;
+      movimentos.push({ id:uid(), data, produtoId:p.id, nome:p.nome, tipo:'saida', qtd:i.qtd, obs:'Venda — ' + c.nome });
+    });
+    return venda;
+  });
+  vendas.sort((a, b) => a.data.localeCompare(b.data));
+  movimentos.sort((a, b) => a.data.localeCompare(b.data));
+  return { produtos, clientes, vendas, movimentos };
+}
+
+function carregarExemplo(confirmado) {
+  const temDados = db.produtos.length || db.vendas.length || db.clientes.length;
+  if (temDados && !confirmado) {
+    modal(`
+      <h2>Trocar os dados atuais pelos de exemplo?</h2>
+      <div class="aviso-del">
+        Os dados atuais (<b>${plural(db.produtos.length, 'produto', 'produtos')}</b>, <b>${plural(db.vendas.length, 'venda', 'vendas')}</b>
+        e <b>${plural(db.clientes.length, 'cliente', 'clientes')}</b>) serão substituídos por uma loja fictícia.
+      </div>
+      <p class="custo m-intro">Dica: salve um backup antes, assim dá para recuperar depois.</p>
+      <div class="mbtns quebra">
+        <button class="sec" onclick="exportarBackup()">${ico('baixar')} Salvar backup antes</button>
+        <button class="sec" onclick="fecharModal()">Cancelar</button>
+        <button class="btn-perigo" onclick="carregarExemplo(true)">Sim, trocar pelos de exemplo</button>
+      </div>`);
+    return;
+  }
+  db = { ...vazio(), ...dadosExemplo(), config: db.config };   // mantém as configurações (ex: WhatsApp da vitrine)
+  salvar(); fecharModal();
+  toast('Dados de exemplo carregados');
+  ir('painel');
 }
 
 /* ================= LIMPAR SISTEMA ================= */
